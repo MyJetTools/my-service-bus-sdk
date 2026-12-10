@@ -18,8 +18,14 @@ impl DeliveredMessageTelemetry {
         message_id: MessageId,
         headers: &SbMessageHeaders,
     ) -> Self {
-        use crate::MY_TELEMETRY_HEADER;
+        use crate::{MY_TELEMETRY_HEADER, MY_TELEMETRY_PROCESS_NO_HEADER};
         let telemetry_event_name = format!("Handling event {}/{}", topic_id, queue_id,);
+
+        // Before engage_telemetry starts the handling event: start_event_tracking takes its
+        // number then, and it has to come after the publisher's
+        if let Some(process_no) = headers.get(MY_TELEMETRY_PROCESS_NO_HEADER) {
+            MyTelemetryContext::go_on_from_process_no_header(process_no);
+        }
 
         if let Some(telemetry_value) = headers.get(MY_TELEMETRY_HEADER) {
             if let Ok(ctx) = MyTelemetryContext::parse_from_string(telemetry_value) {
@@ -91,5 +97,59 @@ impl DeliveredMessageTelemetry {
                 panic!("Telemetry is not engaged. Please call engage_telemetry before adding tags")
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{MY_TELEMETRY_HEADER, MY_TELEMETRY_PROCESS_NO_HEADER};
+
+    // The counters are of the whole test process: ids no other test uses
+    const PUBLISHER_PROCESS: i64 = 1_700_000_000_000_601;
+    const NO_HEADER_PROCESS: i64 = 1_700_000_000_000_602;
+
+    fn handling_event_number(telemetry: &mut DeliveredMessageTelemetry, process_id: i64) -> u64 {
+        telemetry.engage_telemetry();
+
+        telemetry
+            .event_duration_tracker
+            .as_ref()
+            .expect("engage_telemetry starts the handling event")
+            .numbers
+            .get(process_id)
+    }
+
+    #[test]
+    fn the_handling_event_comes_after_the_numbers_of_the_message() {
+        let headers = SbMessageHeaders::new()
+            .add(MY_TELEMETRY_HEADER, PUBLISHER_PROCESS.to_string())
+            .add(
+                MY_TELEMETRY_PROCESS_NO_HEADER,
+                format!("{}:7", PUBLISHER_PROCESS),
+            );
+
+        let mut telemetry =
+            DeliveredMessageTelemetry::new("topic", "queue", MessageId::new(1), &headers);
+
+        assert_eq!(8, handling_event_number(&mut telemetry, PUBLISHER_PROCESS));
+
+        // The handling event is started once
+        telemetry.engage_telemetry();
+        assert_eq!(
+            Some(format!("{}:8", PUBLISHER_PROCESS)),
+            MyTelemetryContext::Single(PUBLISHER_PROCESS).get_process_no_header()
+        );
+    }
+
+    #[test]
+    fn a_message_with_no_process_no_header_numbers_its_process_from_1() {
+        let headers =
+            SbMessageHeaders::new().add(MY_TELEMETRY_HEADER, NO_HEADER_PROCESS.to_string());
+
+        let mut telemetry =
+            DeliveredMessageTelemetry::new("topic", "queue", MessageId::new(1), &headers);
+
+        assert_eq!(1, handling_event_number(&mut telemetry, NO_HEADER_PROCESS));
     }
 }

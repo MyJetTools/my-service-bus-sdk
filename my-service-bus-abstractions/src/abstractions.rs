@@ -3,6 +3,12 @@ use crate::{publisher::MessageToPublish, subscriber::TopicQueueType, MySbMessage
 #[cfg(feature = "with-telemetry")]
 pub const MY_TELEMETRY_HEADER: &str = "process-id";
 
+/// The last numbers of the processes of a message's context, `<process id>:<last number>,...`
+/// ([`my_telemetry::PROCESS_NO_HEADER`]): the subscriber moves its counters on to them before
+/// its handling event takes a number.
+#[cfg(feature = "with-telemetry")]
+pub const MY_TELEMETRY_PROCESS_NO_HEADER: &str = "process-no";
+
 #[async_trait::async_trait]
 pub trait MyServiceBusPublisherClient {
     async fn publish_message(
